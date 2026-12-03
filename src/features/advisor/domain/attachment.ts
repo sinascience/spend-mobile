@@ -28,24 +28,28 @@ export function attachedSection(name: string, text: string): string {
   return `## Attached file: ${safeName(name)}\n${redactLongDigits(text.trim())}`;
 }
 
-// ponytail: the saved-marker format shared with the web app lives only in these two functions.
-const MARKER = /\n\n📎 ([^\n]+)$/;
+// The saved-marker format is shared with the web app: a first line "📎 <name>", then the question.
+const MARK = '📎 ';
 
 /** The question as saved in the chat: only the file's name is kept, never its contents. */
 export const withMarker = (question: string, file: Attachment) =>
-  `${question}\n\n📎 ${safeName(file.name)}`;
+  `${MARK}${safeName(file.name)}\n${question}`;
 
-/** A saved question split back into its text and the attached file's name, if any. */
+/** A saved user message split back into the attached file's name, if any, and its text. */
 export function splitMarker(saved: string): { text: string; file: string | null } {
-  const found = MARKER.exec(saved);
-  return found ? { text: saved.slice(0, found.index), file: found[1] } : { text: saved, file: null };
+  if (!saved.startsWith(MARK)) return { text: saved, file: null };
+  const end = saved.indexOf('\n');
+  return end < 0
+    ? { file: saved.slice(MARK.length), text: '' }
+    : { file: saved.slice(MARK.length, end), text: saved.slice(end + 1) };
 }
 
-/** "CSV", "TXT", "PDF" or "Excel" from the name; null for a photo, which has no extension. */
+/** The extension in capitals (CSV, PDF, XLSX); null for a photo, which shows a translated label. */
 export function fileType(name: string): string | null {
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
-  if (!ext) return null;
-  return ext === 'xls' || ext === 'xlsx' ? 'Excel' : ext.toUpperCase();
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1];
+  // A photo read on the phone is named "Photo text", without an extension.
+  if (!ext || /^(jpe?g|png|webp|heic|gif|bmp)$/i.test(ext)) return null;
+  return ext.toUpperCase();
 }
 
 /** The context with the file last. Refuses rather than cutting the file short. */

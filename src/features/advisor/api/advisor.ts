@@ -10,6 +10,7 @@ import { callFunction } from '@/lib/edge-function';
 import { fail } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
 
+import { splitMarker } from '../domain/attachment';
 import type { ContextData, Period } from '../domain/context';
 import type { MentionKind } from '../domain/mentions';
 import type { SessionChoice } from './chat-session';
@@ -81,11 +82,17 @@ export async function fetchSessions(): Promise<ChatSession[]> {
     return {
       id: session.id,
       createdAt: session.created_at,
-      title: own.find((m) => m.role === 'user')?.text ?? '',
+      title: titleOf(own.find((m) => m.role === 'user')?.text ?? ''),
       messages: own.length,
     };
   });
 }
+
+/** The first question without the file marker; the file's name when nothing was typed. */
+const titleOf = (first: string) => {
+  const { text, file } = splitMarker(first);
+  return text.trim() || file || '';
+};
 
 export function useSessions() {
   return useQuery({ queryKey: ['advisor', 'sessions'], queryFn: fetchSessions, staleTime: 0 });

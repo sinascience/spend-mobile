@@ -47,14 +47,17 @@ describe('attached file', () => {
 
   it('saves only the name with the question and reads it back', () => {
     const saved = withMarker('import these', { name: 'bca 1234567890.csv', text: 'x', kind: 'csv' });
-    expect(saved).toBe('import these\n\n📎 bca […].csv');
+    // Same rows as the web app: the marker is the first line.
+    expect(saved).toBe('📎 bca […].csv\nimport these');
     expect(splitMarker(saved)).toEqual({ text: 'import these', file: 'bca […].csv' });
+    expect(splitMarker('📎 a.pdf')).toEqual({ text: '', file: 'a.pdf' });
     expect(splitMarker('just a question')).toEqual({ text: 'just a question', file: null });
   });
 
   it('names the type from the extension, none for a photo', () => {
     expect(fileType('a.csv')).toBe('CSV');
-    expect(fileType('a.XLSX')).toBe('Excel');
+    expect(fileType('a.xlsx')).toBe('XLSX');
+    expect(fileType('IMG_1.JPG')).toBeNull();
     expect(fileType('Photo text')).toBeNull();
   });
 
