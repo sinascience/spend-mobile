@@ -168,6 +168,10 @@ export function AdvisorScreen() {
         if (kind === 'file') {
           const chosen = await pickTextFile();
           if (chosen) {
+            // The picker lets spreadsheet types through for CSVs; real Excel or PDF is web-only.
+            if (/\.(xlsx?|pdf)$/i.test(chosen.name) || chosen.text.includes('\0')) {
+              throw new Error('advisor.attach.notText');
+            }
             const csv = chosen.name.toLowerCase().endsWith('.csv');
             picked = { ...chosen, kind: csv ? 'csv' : 'txt' };
           }
@@ -180,8 +184,11 @@ export function AdvisorScreen() {
             picked = { name: t('advisor.attach.photoName'), text: await readText(uri), kind: 'photo' };
           }
         }
-        if (picked && !picked.text.trim()) throw new Error('advisor.attach.empty');
-        if (picked) setFile(picked);
+        if (!picked) return;
+        if (!picked.text.trim()) throw new Error('advisor.attach.empty');
+        // Refused now rather than after the question is typed.
+        withAttachment('', picked);
+        setFile(picked);
       } catch (err) {
         setError(errorText(err));
       } finally {
@@ -466,7 +473,7 @@ export function AdvisorScreen() {
           </View>
         )}
 
-        {choosing && (
+        {choosing && !pending && !applying && (
           <View className="flex-row gap-2">
             <Button variant="outline" className="flex-1" onPress={() => attach('file')}>
               <Text className="text-sm">{t('advisor.attach.file')}</Text>
@@ -482,7 +489,7 @@ export function AdvisorScreen() {
             variant="outline"
             className="h-14 w-14 px-0"
             accessibilityLabel={t('advisor.attach.title')}
-            disabled={!!pending || attaching || !messages.data}
+            disabled={!!pending || applying || attaching || !messages.data}
             onPress={() => setChoosing(!choosing)}>
             {attaching ? <ActivityIndicator /> : <Icon as={Paperclip} size={20} />}
           </Button>

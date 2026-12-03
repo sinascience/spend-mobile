@@ -251,6 +251,7 @@ export const en = {
   'advisor.attach.photoBuildOnly':
     'Reading photos is only supported in the installed app, not here. Attach a CSV or TXT file instead.',
   'advisor.attach.empty': 'This file has no text to read.',
+  'advisor.attach.notText': 'Only CSV and TXT files can be read here. Excel and PDF work on the web.',
   'advisor.attach.rows': '{count} rows',
   'advisor.attach.chars': '{count} characters',
   'advisor.attach.remove': 'Remove attachment',
@@ -937,6 +938,7 @@ export const id: Record<TranslationKey, string> = {
   'advisor.attach.photoBuildOnly':
     'Membaca foto hanya bisa di aplikasi yang terpasang, tidak di sini. Lampirkan file CSV atau TXT saja.',
   'advisor.attach.empty': 'File ini tidak berisi teks.',
+  'advisor.attach.notText': 'Di sini hanya file CSV dan TXT yang bisa dibaca. Excel dan PDF bisa di web.',
   'advisor.attach.rows': '{count} baris',
   'advisor.attach.chars': '{count} karakter',
   'advisor.attach.remove': 'Hapus lampiran',
