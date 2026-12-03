@@ -17,7 +17,7 @@
       "permissions": [
         "android.permission.CAMERA"
       ],
-      "package": "com.spend.production"
+      "package": "com.sinascience.spend"
     },
     "web": {
       "output": "server",
@@ -74,15 +74,15 @@
         }
       },
       "eas": {
-        "projectId": "1e1e6061-7cdb-42a8-9258-9f3167eb3cf0"
+        "projectId": "da487ab7-d371-4efc-9beb-3df0e61c3401"
       }
     },
-    "owner": "dimsmaulss-team",
     "runtimeVersion": {
       "policy": "sdkVersion"
     },
+    "owner": "belpoizz",
     "updates": {
-      "url": "https://u.expo.dev/1e1e6061-7cdb-42a8-9258-9f3167eb3cf0"
+      "url": "https://u.expo.dev/da487ab7-d371-4efc-9beb-3df0e61c3401"
     }
   }
 }
