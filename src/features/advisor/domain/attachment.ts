@@ -20,11 +20,32 @@ export const redactLongDigits = (text: string): string =>
     return date ? date + redactLongDigits(run.slice(date.length)) : '[…]';
   });
 
+/** Statement file names often carry the account number, and a name may not add lines. */
+const safeName = (name: string) => redactLongDigits(name.replace(/[\r\n|]+/g, ' ').trim());
+
 /** The section the server reads as the user's document. The header must match the web app's. */
 export function attachedSection(name: string, text: string): string {
-  // Statement file names often carry the account number too.
-  const safeName = redactLongDigits(name.replace(/[\r\n|]+/g, ' ').trim());
-  return `## Attached file: ${safeName}\n${redactLongDigits(text.trim())}`;
+  return `## Attached file: ${safeName(name)}\n${redactLongDigits(text.trim())}`;
+}
+
+// ponytail: the saved-marker format shared with the web app lives only in these two functions.
+const MARKER = /\n\n📎 ([^\n]+)$/;
+
+/** The question as saved in the chat: only the file's name is kept, never its contents. */
+export const withMarker = (question: string, file: Attachment) =>
+  `${question}\n\n📎 ${safeName(file.name)}`;
+
+/** A saved question split back into its text and the attached file's name, if any. */
+export function splitMarker(saved: string): { text: string; file: string | null } {
+  const found = MARKER.exec(saved);
+  return found ? { text: saved.slice(0, found.index), file: found[1] } : { text: saved, file: null };
+}
+
+/** "CSV", "TXT", "PDF" or "Excel" from the name; null for a photo, which has no extension. */
+export function fileType(name: string): string | null {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
+  if (!ext) return null;
+  return ext === 'xls' || ext === 'xlsx' ? 'Excel' : ext.toUpperCase();
 }
 
 /** The context with the file last. Refuses rather than cutting the file short. */

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowUp, ChevronLeft, ChevronRight, History, Paperclip, X } from 'lucide-react-native';
+import { ArrowUp, ChevronLeft, ChevronRight, FileText, History, Paperclip, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,8 +42,15 @@ import {
   type Proposal,
   type SplitReply,
 } from '../domain/actions';
-import { sizeOf, withAttachment, type Attachment } from '../domain/attachment';
-import { buildContext, MAX_CONTEXT, type Period, type RefMap } from '../domain/context';
+import {
+  fileType,
+  sizeOf,
+  splitMarker,
+  withAttachment,
+  withMarker,
+  type Attachment,
+} from '../domain/attachment';
+import { buildContext, MAX_CONTEXT, todayLine, type Period, type RefMap } from '../domain/context';
 import { receipt } from '../domain/receipt';
 import { fetchCategories } from '@/features/categories/api/categories';
 import {
@@ -55,14 +62,30 @@ import {
 } from '../domain/mentions';
 
 function Bubble({ mine, children }: { mine: boolean; children: string }) {
+  const { t } = useI18n();
+  // A question saved with a file ends with its name; the contents are never kept.
+  const { text, file } = mine ? splitMarker(children) : { text: children, file: null };
   return (
     <View
       className={cn(
-        'max-w-[88%] rounded-3xl px-4 py-3',
+        'max-w-[88%] gap-2 rounded-3xl px-4 py-3',
         mine ? 'bg-primary self-end' : 'bg-card border-border self-start border',
       )}>
+      {file && (
+        <View className="bg-primary-foreground/15 flex-row items-center gap-2 self-start rounded-2xl px-3 py-2">
+          <Icon as={FileText} size={18} className="text-primary-foreground" />
+          <View className="shrink">
+            <Text className="text-primary-foreground text-sm font-medium" numberOfLines={1}>
+              {file}
+            </Text>
+            <Text className="text-primary-foreground/70 text-xs">
+              {fileType(file) ?? t('advisor.attach.photo')}
+            </Text>
+          </View>
+        </View>
+      )}
       <Text selectable className={cn('text-sm leading-6', mine && 'text-primary-foreground')}>
-        {children}
+        {text}
       </Text>
     </View>
   );
@@ -114,10 +137,12 @@ export function AdvisorScreen() {
       setError(null);
       setOffer(null);
       setApplyError(null);
-      setPending({ text: question, after: messages.data?.length ?? 0 });
-      // The bubble takes over the question, so the box is free right away.
-      setText('');
       const attached = file;
+      // What the chat keeps: the question, plus the file's name when one is attached.
+      const saved = attached ? withMarker(question, attached) : question;
+      setPending({ text: saved, after: messages.data?.length ?? 0 });
+      // The bubble takes over the question and the file, so the box is free right away.
+      setText('');
       setFile(null);
       let answered: { split: SplitReply; session: string; refs: RefMap; period: Period } | null =
         null;
@@ -127,7 +152,10 @@ export function AdvisorScreen() {
         const refs: RefMap = new Map();
         const mentioned = buildContext(kinds, data, period, todayLocal(), refs);
         if (mentioned.length > MAX_CONTEXT) throw new Error('advisor.errors.context_too_long');
-        const context = attached ? withAttachment(mentioned, attached) : mentioned;
+        // A statement often prints day and month only, so a lone file still gets today's date.
+        const context = attached
+          ? withAttachment(mentioned || todayLine(todayLocal()), attached)
+          : mentioned;
         const answer = await askAdvisor({
           message: question,
           context,
@@ -138,7 +166,7 @@ export function AdvisorScreen() {
         });
         // The block itself is not saved: it is shown as a card instead.
         const split = splitReply(answer);
-        const session = await saveExchange(question, split.text || t('advisor.action.proposed'), choice);
+        const session = await saveExchange(saved, split.text || t('advisor.action.proposed'), choice);
         answered = { split, session, refs, period };
         // Stay in the chat this went into (the history button is off while sending).
         openChat(session);

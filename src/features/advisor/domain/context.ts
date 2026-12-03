@@ -93,6 +93,9 @@ function transactionSection(all: Transaction[], period: Period, wallets: Wallet[
   )}\n${totals}`;
 }
 
+/** Opens every data block, so dates without a year can be placed. */
+export const todayLine = (today: string) => `Today: ${today}. Currency: IDR.`;
+
 export function buildContext(
   kinds: MentionKind[],
   data: ContextData,
@@ -150,5 +153,5 @@ export function buildContext(
           .map((r) => line(r.name, r.type, r.amount, r.interval, r.next_due_date, r.category)),
       ),
   };
-  return [`Today: ${today}. Currency: IDR.`, ...kinds.map((kind) => builders[kind]())].join('\n\n');
+  return [todayLine(today), ...kinds.map((kind) => builders[kind]())].join('\n\n');
 }

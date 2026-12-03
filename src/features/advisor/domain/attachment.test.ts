@@ -1,7 +1,15 @@
 /// <reference types="bun" />
 import { describe, expect, it } from 'bun:test';
 
-import { attachedSection, redactLongDigits, sizeOf, withAttachment } from './attachment';
+import {
+  attachedSection,
+  fileType,
+  redactLongDigits,
+  sizeOf,
+  splitMarker,
+  withAttachment,
+  withMarker,
+} from './attachment';
 import { MAX_CONTEXT } from './context';
 
 describe('redactLongDigits', () => {
@@ -35,6 +43,19 @@ describe('attached file', () => {
   it('refuses a file that does not fit instead of cutting it', () => {
     const file = { name: 'big.csv', text: 'x'.repeat(MAX_CONTEXT), kind: 'csv' as const };
     expect(() => withAttachment('', file)).toThrow('advisor.errors.file_too_long');
+  });
+
+  it('saves only the name with the question and reads it back', () => {
+    const saved = withMarker('import these', { name: 'bca 1234567890.csv', text: 'x', kind: 'csv' });
+    expect(saved).toBe('import these\n\n📎 bca […].csv');
+    expect(splitMarker(saved)).toEqual({ text: 'import these', file: 'bca […].csv' });
+    expect(splitMarker('just a question')).toEqual({ text: 'just a question', file: null });
+  });
+
+  it('names the type from the extension, none for a photo', () => {
+    expect(fileType('a.csv')).toBe('CSV');
+    expect(fileType('a.XLSX')).toBe('Excel');
+    expect(fileType('Photo text')).toBeNull();
   });
 
   it('counts rows for CSV and characters otherwise', () => {
