@@ -22,12 +22,25 @@ import {
   todayLocal,
 } from '@/features/cutoff/domain/cutoff';
 import { useI18n } from '@/i18n';
+import { invalidateMoney } from '@/lib/query-client';
 import { useSingleFlight } from '@/lib/use-single-flight';
 import { cn } from '@/lib/utils';
 
-import { askAdvisor, loadContextData, saveExchange, useMessages } from '../api/advisor';
+import { askAdvisor, loadContextData, saveExchange, saveNote, useMessages } from '../api/advisor';
+import { ChangeError, runChanges } from '../api/apply-changes';
+import { importTransactions, moveTransactions, PartialApplyError } from '../api/apply-proposal';
 import { openChat, useChatSession } from '../api/chat-session';
-import { buildContext, MAX_CONTEXT } from '../domain/context';
+import { ProposalCard, type Resolved } from '../components/proposal-card';
+import {
+  splitReply,
+  waitsForConfirm,
+  type Change,
+  type Proposal,
+  type SplitReply,
+} from '../domain/actions';
+import { buildContext, MAX_CONTEXT, type Period, type RefMap } from '../domain/context';
+import { receipt } from '../domain/receipt';
+import { fetchCategories } from '@/features/categories/api/categories';
 import {
   completeMention,
   findMentions,
@@ -52,7 +65,7 @@ function Bubble({ mine, children }: { mine: boolean; children: string }) {
 
 /** Chat about your money. Only the records mentioned with "@" are sent along. */
 export function AdvisorScreen() {
-  const { t, locale, errorText, formatMonth } = useI18n();
+  const { t, locale, errorText, formatMonth, formatCurrency } = useI18n();
   const insets = useSafeAreaInsets();
   const client = useQueryClient();
   const choice = useChatSession((s) => s.choice);
@@ -65,6 +78,17 @@ export function AdvisorScreen() {
   // The question being answered, and how long the chat was when it was sent.
   const [pending, setPending] = useState<{ text: string; after: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The change proposed by the last answer. Only kept here: reopening the chat never offers it again.
+  const [offer, setOffer] = useState<{
+    proposal: Proposal | null;
+    error: string | null;
+    session: string;
+    /** What the refs in the answer point at, from the data sent with the question. */
+    refs?: RefMap;
+    period?: Period;
+  } | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
 
   const cutoff = cutoffQuery.data ?? DEFAULT_CUTOFF;
   const label = addMonths(periodOf(todayLocal(), cutoff), -monthsBack);
@@ -77,15 +101,20 @@ export function AdvisorScreen() {
     run(async () => {
       const question = text.trim();
       // The period must follow the saved cut-off, so wait until it is known.
-      if (!question || cutoffQuery.isPending) return;
+      if (!question || cutoffQuery.isPending || applying) return;
       setError(null);
+      setOffer(null);
+      setApplyError(null);
       setPending({ text: question, after: messages.data?.length ?? 0 });
       // The bubble takes over the question, so the box is free right away.
       setText('');
+      let answered: { split: SplitReply; session: string; refs: RefMap; period: Period } | null =
+        null;
       try {
         const kinds = findMentions(question);
         const data = await loadContextData(client, kinds, period);
-        const context = buildContext(kinds, data, period, todayLocal());
+        const refs: RefMap = new Map();
+        const context = buildContext(kinds, data, period, todayLocal(), refs);
         if (context.length > MAX_CONTEXT) throw new Error('advisor.errors.context_too_long');
         const answer = await askAdvisor({
           message: question,
@@ -95,7 +124,10 @@ export function AdvisorScreen() {
             text: body,
           })),
         });
-        const session = await saveExchange(question, answer, choice);
+        // The block itself is not saved: it is shown as a card instead.
+        const split = splitReply(answer);
+        const session = await saveExchange(question, split.text || t('advisor.action.proposed'), choice);
+        answered = { split, session, refs, period };
         // Stay in the chat this went into (the history button is off while sending).
         openChat(session);
         await client.invalidateQueries({ queryKey: ['advisor'] });
@@ -106,6 +138,125 @@ export function AdvisorScreen() {
         setError(errorText(err));
       } finally {
         setPending(null);
+      }
+      // Outside the try above: the question is saved by now, so a failed change must not put it
+      // back in the box, where sending it again would make the changes twice.
+      if (answered) await handleProposal(answered);
+    });
+
+  /** Why a change failed, in the user's words. */
+  const reasonOf = (reason: unknown) =>
+    reason instanceof ChangeError
+      ? t(reason.message as never, reason.params)
+      : errorText(reason);
+
+  /** Runs changes in order and saves a receipt in the chat. Returns how many were made. */
+  const runAndNote = async (changes: Change[], refs: RefMap, asked: Period, session: string) => {
+    setApplying(true);
+    const words = { t, money: formatCurrency };
+    let done = changes.length;
+    let note: string;
+    try {
+      await runChanges(changes, refs, asked);
+      note = receipt(changes, done, refs, words);
+    } catch (err) {
+      done = err instanceof PartialApplyError ? err.done : 0;
+      note = receipt(changes, done, refs, words, reasonOf(err instanceof PartialApplyError ? err.reason : err));
+    } finally {
+      await invalidateMoney(client);
+      setApplying(false);
+    }
+    // Budgets only count categories that exist, so a new name is pointed out.
+    const used = changes
+      .slice(0, done)
+      .map((change) =>
+        change.kind === 'transaction' && change.op !== 'delete'
+          ? 'fields' in change
+            ? change.fields.category
+            : change.category
+          : undefined,
+      )
+      .filter((name): name is string => !!name);
+    if (used.length) {
+      const known = new Set((await fetchCategories().catch(() => [])).map((c) => c.name));
+      const unknown = [...new Set(used)].filter((name) => !known.has(name));
+      if (unknown.length && known.size) {
+        note += `\n${t('advisor.action.unknownCategories', { list: unknown.join(', ') })}`;
+      }
+    }
+    // Shown where it is always visible: no card may be open.
+    await saveNote(note, session).catch(() => setError(note));
+    await client.invalidateQueries({ queryKey: ['advisor'] });
+    return done;
+  };
+
+  /** Creates and edits run now; deletes, imports and moves wait on a card. */
+  const handleProposal = async (answered: {
+    split: SplitReply;
+    session: string;
+    refs: RefMap;
+    period: Period;
+  }) => {
+    const { split, session, refs, period: asked } = answered;
+    const { proposal, error: blockError } = split;
+    if (proposal?.kind !== 'changes') {
+      if (proposal || blockError) setOffer({ proposal, error: blockError, session });
+      return;
+    }
+    const now = proposal.changes.filter((change) => !waitsForConfirm(change));
+    const later = proposal.changes.filter(waitsForConfirm);
+    if (now.length) {
+      const done = await runAndNote(now, refs, asked, session);
+      // When something failed, what was asked after it is not offered either: the user can ask again.
+      if (done < now.length) return;
+    }
+    if (later.length) {
+      setOffer({ proposal: { kind: 'changes', changes: later }, error: null, session, refs, period: asked });
+    }
+  };
+
+  /** Runs the confirmed change, then notes what was done in the chat. */
+  const apply = (resolved: Resolved) =>
+    run(async () => {
+      if (!offer?.proposal) return;
+      if (resolved.kind === 'changes') {
+        const done = await runAndNote(resolved.changes, offer.refs ?? new Map(), offer.period ?? period, offer.session);
+        // What was done is gone from the card, so trying again does not repeat it.
+        setOffer(
+          done < resolved.changes.length
+            ? { ...offer, proposal: { kind: 'changes', changes: resolved.changes.slice(done) } }
+            : null,
+        );
+        return;
+      }
+      setApplying(true);
+      setApplyError(null);
+      try {
+        const count = String(
+          resolved.kind === 'import'
+            ? await importTransactions(resolved.walletId, resolved.rows)
+            : await moveTransactions(resolved.transactions, resolved.toWalletId),
+        );
+        const note =
+          resolved.kind === 'import'
+            ? t('advisor.action.importDone', { count, wallet: resolved.walletName })
+            : t('advisor.action.moveDone', { count, from: resolved.from, to: resolved.to });
+        setOffer(null);
+        await saveNote(note, offer.session).catch(() => {});
+        await client.invalidateQueries({ queryKey: ['advisor'] });
+      } catch (err) {
+        if (err instanceof PartialApplyError) {
+          setApplyError(t('advisor.action.partial', { done: String(err.done), total: String(err.total) }));
+          // What was saved is gone from the card, so trying again does not add it twice.
+          if (resolved.kind === 'import' && offer.proposal.kind === 'import') {
+            setOffer({ ...offer, proposal: { ...offer.proposal, rows: resolved.rows.slice(err.done) } });
+          }
+        } else {
+          setApplyError(t('advisor.action.failed'));
+        }
+      } finally {
+        await invalidateMoney(client);
+        setApplying(false);
       }
     });
 
@@ -123,8 +274,12 @@ export function AdvisorScreen() {
               size="icon"
               className="-mr-2.5 active:bg-transparent active:opacity-50 dark:active:bg-transparent"
               accessibilityLabel={t('advisor.history')}
-              disabled={!!pending}
-              onPress={() => router.push('/advisor-history')}>
+              disabled={!!pending || applying}
+              onPress={() => {
+                setOffer(null);
+                setApplyError(null);
+                router.push('/advisor-history');
+              }}>
               <Icon as={History} size={24} />
             </Button>
           }
@@ -147,6 +302,21 @@ export function AdvisorScreen() {
                 {message.text}
               </Bubble>
             ))}
+            {offer && (
+              <ProposalCard
+                proposal={offer.proposal}
+                refs={offer.refs}
+                error={offer.error}
+                applyError={applyError}
+                applying={applying}
+                onConfirm={apply}
+                onDismiss={() => {
+                  if (applying) return;
+                  setOffer(null);
+                  setApplyError(null);
+                }}
+              />
+            )}
             {pending && (
               <>
                 {/* hidden once the saved question has arrived, so it never shows twice */}
@@ -236,12 +406,12 @@ export function AdvisorScreen() {
             value={text}
             onChangeText={setText}
             editable={!pending}
-            maxLength={4000}
+            maxLength={20000}
           />
           <Button
             className="h-14 w-14 px-0"
             accessibilityLabel={t('advisor.send')}
-            disabled={!text.trim() || !!pending || !messages.data}
+            disabled={!text.trim() || !!pending || applying || !messages.data}
             onPress={send}>
             <Icon as={ArrowUp} size={22} className="text-primary-foreground" />
           </Button>

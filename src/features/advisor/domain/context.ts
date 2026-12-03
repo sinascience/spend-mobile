@@ -1,5 +1,6 @@
 // Turns the mentioned records into the text sent to the AI. Only what is listed here leaves the app:
-// no ids, no account numbers, no debt notes.
+// no ids, no account numbers, no debt notes. Records the advisor may change get a short ref instead
+// (a hash of the id), which only this app can turn back into the record.
 import type { Budget, Debt, Goal, RecurringRule, Transaction, Wallet } from '@/types';
 
 import type { MentionKind } from './mentions';
@@ -31,7 +32,32 @@ const section = (title: string, header: string, rows: string[]) =>
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-function transactionSection(all: Transaction[], period: Period, wallets: Wallet[]) {
+export type RefKind = 'transaction' | 'wallet' | 'budget';
+export type RefMap = Map<string, { kind: RefKind; record: any }>;
+
+/** FNV-1a: the same id always gives the same ref, and a ref does not reveal the id. */
+function hash(text: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36).padStart(7, '0');
+}
+
+/** A short, stable ref like "t4kq9"; longer only if two records of the list would clash. */
+function addRef(refs: RefMap | undefined, kind: RefKind, record: { id: string }): string {
+  if (!refs) return '-';
+  const full = kind[0] + hash(`${kind}:${record.id}`);
+  for (let size = 5; size <= full.length; size++) {
+    const ref = full.slice(0, size);
+    const taken = refs.get(ref);
+    if (!taken || taken.record.id === record.id) {
+      refs.set(ref, { kind, record });
+      return ref;
+    }
+  }
+  return '-';
+}
+
+function transactionSection(all: Transaction[], period: Period, wallets: Wallet[], refs?: RefMap) {
   const list = all.filter((tx) => tx.date >= period.start && tx.date <= period.end);
   const of = (type: Transaction['type']) =>
     sum(list.filter((tx) => tx.type === type).map((tx) => tx.amount));
@@ -51,9 +77,18 @@ function transactionSection(all: Transaction[], period: Period, wallets: Wallet[
     tx.wallet_name ?? wallets.find((w) => w.id === tx.wallet_id)?.name ?? '-';
   return `${section(
     `Transactions, ${period.start} to ${period.end} (${list.length})`,
-    'date | type | amount | category | description | wallet',
+    'ref | date | type | amount | category | description | wallet',
     list.map((tx) =>
-      line(tx.date, tx.type, tx.amount, tx.category, tx.description, walletName(tx)),
+      line(
+        // A transfer moves two wallets; the advisor cannot edit or delete it.
+        tx.type === 'TRANSFER' ? '-' : addRef(refs, 'transaction', tx),
+        tx.date,
+        tx.type,
+        tx.amount,
+        tx.category,
+        tx.description,
+        walletName(tx),
+      ),
     ),
   )}\n${totals}`;
 }
@@ -63,23 +98,32 @@ export function buildContext(
   data: ContextData,
   period: Period,
   today: string,
+  /** Filled with the ref of every record that may be changed. */
+  refs?: RefMap,
 ): string {
   if (kinds.length === 0) return '';
   const builders: Record<MentionKind, () => string> = {
-    transactions: () => transactionSection(data.transactions ?? [], period, data.wallets ?? []),
+    transactions: () =>
+      transactionSection(data.transactions ?? [], period, data.wallets ?? [], refs),
     budgets: () =>
       section(
         `Budgets of month ${period.label} (${period.start} to ${period.end})`,
-        'name | limit | spent | left',
+        'ref | name | limit | spent | left',
         (data.budgets ?? []).map((b) =>
-          line(b.category, b.target_amount, b.spent_amount, b.target_amount - b.spent_amount),
+          line(
+            addRef(refs, 'budget', b),
+            b.category,
+            b.target_amount,
+            b.spent_amount,
+            b.target_amount - b.spent_amount,
+          ),
         ),
       ),
     wallets: () =>
       section(
         'Wallets (current balances)',
-        'name | type | balance',
-        (data.wallets ?? []).map((w) => line(w.name, w.type, w.balance)),
+        'ref | name | type | balance',
+        (data.wallets ?? []).map((w) => line(addRef(refs, 'wallet', w), w.name, w.type, w.balance)),
       ),
     goals: () =>
       section(

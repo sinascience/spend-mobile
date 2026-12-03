@@ -87,4 +87,21 @@ describe('buildContext', () => {
     expect(text).not.toContain('tx-id');
     expect(text).not.toContain('\n## Wallets  999');
   });
+
+  it('gives changeable records a stable ref that maps back to them, but never to transfers', () => {
+    const refs = new Map();
+    const data = {
+      transactions: [
+        tx('2026-12-02', 1, 'a'),
+        { ...tx('2026-12-03', 2, 'b'), id: 'transfer-id', type: 'TRANSFER' as const },
+      ],
+      wallets: [wallet],
+    };
+    const text = buildContext(['transactions', 'wallets'], data, period, '2026-12-05', refs);
+    const kinds = [...refs.values()].map((entry) => `${entry.kind}:${entry.record.id}`);
+    expect(kinds.sort()).toEqual(['transaction:tx-id', 'wallet:secret-id']);
+    for (const ref of refs.keys()) expect(text).toContain(`${ref} | `);
+    expect(text).toContain('- | 2026-12-03 | TRANSFER');
+    expect(text).not.toContain('secret-id');
+  });
 });

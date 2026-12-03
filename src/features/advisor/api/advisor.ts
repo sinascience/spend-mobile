@@ -116,6 +116,14 @@ export async function saveExchange(
   return session!;
 }
 
+/** Notes in the chat what a confirmed change did. */
+export async function saveNote(text: string, session: string): Promise<void> {
+  const { error } = await supabase
+    .from('ai_advisor_messages')
+    .insert({ role: 'model', text, session_id: session });
+  if (error) fail(error);
+}
+
 /** Reads fresh data, and only for what was mentioned. */
 export async function loadContextData(
   client: QueryClient,
@@ -145,7 +153,8 @@ export async function askAdvisor(input: {
   context: string;
   history: Pick<Message, 'role' | 'text'>[];
 }): Promise<string> {
-  const data = await callFunction('advisor', 'advisor', input);
+  // `actions` tells the server this app can show and run the advisor's changes.
+  const data = await callFunction('advisor', 'advisor', { ...input, actions: true });
   if (typeof data?.reply !== 'string') throw new Error('advisor.errors.failed');
   return data.reply;
 }
