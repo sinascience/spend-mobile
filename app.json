@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Spend",
-    "slug": "dimas-maulana",
+    "slug": "spend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -74,7 +74,7 @@
         }
       },
       "eas": {
-        "projectId": "da487ab7-d371-4efc-9beb-3df0e61c3401"
+        "projectId": "cc45456a-8d9b-42d2-a6e8-6c1ef274cb62"
       }
     },
     "runtimeVersion": {
@@ -82,7 +82,7 @@
     },
     "owner": "belpoizz",
     "updates": {
-      "url": "https://u.expo.dev/da487ab7-d371-4efc-9beb-3df0e61c3401"
+      "url": "https://u.expo.dev/cc45456a-8d9b-42d2-a6e8-6c1ef274cb62"
     }
   }
 }
