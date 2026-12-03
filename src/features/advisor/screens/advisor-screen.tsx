@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowUp, ChevronLeft, ChevronRight, History } from 'lucide-react-native';
+import { ArrowUp, ChevronLeft, ChevronRight, History, Paperclip, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,7 +21,11 @@ import {
   periodStart,
   todayLocal,
 } from '@/features/cutoff/domain/cutoff';
+import { pickTextFile } from '@/features/inbox/api/pick-file';
+import { readText } from '@/features/scan/api/ocr';
+import { pickFromGallery } from '@/features/scan/api/pick-photo';
 import { useI18n } from '@/i18n';
+import { features } from '@/lib/features';
 import { invalidateMoney } from '@/lib/query-client';
 import { useSingleFlight } from '@/lib/use-single-flight';
 import { cn } from '@/lib/utils';
@@ -38,6 +42,7 @@ import {
   type Proposal,
   type SplitReply,
 } from '../domain/actions';
+import { sizeOf, withAttachment, type Attachment } from '../domain/attachment';
 import { buildContext, MAX_CONTEXT, type Period, type RefMap } from '../domain/context';
 import { receipt } from '../domain/receipt';
 import { fetchCategories } from '@/features/categories/api/categories';
@@ -89,6 +94,10 @@ export function AdvisorScreen() {
   } | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  // One file or photo per message, read on the phone. Only its text is sent.
+  const [file, setFile] = useState<Attachment | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [attaching, setAttaching] = useState(false);
 
   const cutoff = cutoffQuery.data ?? DEFAULT_CUTOFF;
   const label = addMonths(periodOf(todayLocal(), cutoff), -monthsBack);
@@ -108,14 +117,17 @@ export function AdvisorScreen() {
       setPending({ text: question, after: messages.data?.length ?? 0 });
       // The bubble takes over the question, so the box is free right away.
       setText('');
+      const attached = file;
+      setFile(null);
       let answered: { split: SplitReply; session: string; refs: RefMap; period: Period } | null =
         null;
       try {
         const kinds = findMentions(question);
         const data = await loadContextData(client, kinds, period);
         const refs: RefMap = new Map();
-        const context = buildContext(kinds, data, period, todayLocal(), refs);
-        if (context.length > MAX_CONTEXT) throw new Error('advisor.errors.context_too_long');
+        const mentioned = buildContext(kinds, data, period, todayLocal(), refs);
+        if (mentioned.length > MAX_CONTEXT) throw new Error('advisor.errors.context_too_long');
+        const context = attached ? withAttachment(mentioned, attached) : mentioned;
         const answer = await askAdvisor({
           message: question,
           context,
@@ -135,6 +147,7 @@ export function AdvisorScreen() {
       } catch (err) {
         // The question goes back into the box, so it can be sent again.
         setText(question);
+        setFile(attached);
         setError(errorText(err));
       } finally {
         setPending(null);
@@ -143,6 +156,44 @@ export function AdvisorScreen() {
       // back in the box, where sending it again would make the changes twice.
       if (answered) await handleProposal(answered);
     });
+
+  /** Reads a CSV/TXT file or the text of a photo into the chip. Nothing leaves the phone here. */
+  const attach = (kind: 'file' | 'photo') =>
+    run(async () => {
+      setChoosing(false);
+      setError(null);
+      setAttaching(true);
+      try {
+        let picked: Attachment | null = null;
+        if (kind === 'file') {
+          const chosen = await pickTextFile();
+          if (chosen) {
+            const csv = chosen.name.toLowerCase().endsWith('.csv');
+            picked = { ...chosen, kind: csv ? 'csv' : 'txt' };
+          }
+        } else {
+          // Text recognition is native code: not in Expo Go or on web.
+          if (!features.receiptScan) throw new Error('advisor.attach.photoBuildOnly');
+          const uri = await pickFromGallery();
+          if (uri) {
+            // Only the recognised text is kept; the photo itself never leaves the phone.
+            picked = { name: t('advisor.attach.photoName'), text: await readText(uri), kind: 'photo' };
+          }
+        }
+        if (picked && !picked.text.trim()) throw new Error('advisor.attach.empty');
+        if (picked) setFile(picked);
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setAttaching(false);
+      }
+    });
+
+  const size = file && sizeOf(file);
+  const sent = [
+    ...mentions.map((kind) => `@${mentionWord(kind, locale)}`),
+    ...(file ? [file.name] : []),
+  ];
 
   /** Why a change failed, in the user's words. */
   const reasonOf = (reason: unknown) =>
@@ -368,11 +419,7 @@ export function AdvisorScreen() {
         ) : (
           // What leaves the app with the next message.
           <Text className="text-muted-foreground px-1 text-xs">
-            {mentions.length
-              ? t('advisor.sending', {
-                  list: mentions.map((kind) => `@${mentionWord(kind, locale)}`).join(', '),
-                })
-              : t('advisor.sendingNothing')}
+            {sent.length ? t('advisor.sending', { list: sent.join(', ') }) : t('advisor.sendingNothing')}
           </Text>
         )}
 
@@ -397,7 +444,48 @@ export function AdvisorScreen() {
           </View>
         )}
 
+        {file && size && (
+          <View className="bg-card border-border flex-row items-center gap-2 self-start rounded-full border py-1 pr-1 pl-4">
+            <Text className="max-w-56 text-sm font-medium" numberOfLines={1}>
+              {file.name}
+            </Text>
+            <Text className="text-muted-foreground text-xs">
+              {'rows' in size
+                ? t('advisor.attach.rows', { count: String(size.rows) })
+                : t('advisor.attach.chars', { count: String(size.chars) })}
+            </Text>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              accessibilityLabel={t('advisor.attach.remove')}
+              disabled={!!pending}
+              onPress={() => setFile(null)}>
+              <Icon as={X} size={16} />
+            </Button>
+          </View>
+        )}
+
+        {choosing && (
+          <View className="flex-row gap-2">
+            <Button variant="outline" className="flex-1" onPress={() => attach('file')}>
+              <Text className="text-sm">{t('advisor.attach.file')}</Text>
+            </Button>
+            <Button variant="outline" className="flex-1" onPress={() => attach('photo')}>
+              <Text className="text-sm">{t('advisor.attach.photo')}</Text>
+            </Button>
+          </View>
+        )}
+
         <View className="flex-row items-end gap-2">
+          <Button
+            variant="outline"
+            className="h-14 w-14 px-0"
+            accessibilityLabel={t('advisor.attach.title')}
+            disabled={!!pending || attaching || !messages.data}
+            onPress={() => setChoosing(!choosing)}>
+            {attaching ? <ActivityIndicator /> : <Icon as={Paperclip} size={20} />}
+          </Button>
           <Input
             multiline
             className="h-auto max-h-32 min-h-14 flex-1 rounded-3xl py-4"
@@ -411,7 +499,7 @@ export function AdvisorScreen() {
           <Button
             className="h-14 w-14 px-0"
             accessibilityLabel={t('advisor.send')}
-            disabled={!text.trim() || !!pending || applying || !messages.data}
+            disabled={!text.trim() || !!pending || applying || attaching || !messages.data}
             onPress={send}>
             <Icon as={ArrowUp} size={22} className="text-primary-foreground" />
           </Button>

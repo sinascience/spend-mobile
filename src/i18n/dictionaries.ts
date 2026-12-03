@@ -244,6 +244,18 @@ export const en = {
   'advisor.typing': 'Advisor is analyzing...',
   'advisor.sending': 'Will be sent to the AI: {list}, plus the recent chat.',
   'advisor.sendingNothing': 'No data attached. Only your message and the recent chat are sent.',
+  'advisor.attach.title': 'Attach a file or photo',
+  'advisor.attach.file': 'File (CSV or TXT)',
+  'advisor.attach.photo': 'Photo',
+  'advisor.attach.photoName': 'Photo text',
+  'advisor.attach.photoBuildOnly':
+    'Reading photos is only supported in the installed app, not here. Attach a CSV or TXT file instead.',
+  'advisor.attach.empty': 'This file has no text to read.',
+  'advisor.attach.rows': '{count} rows',
+  'advisor.attach.chars': '{count} characters',
+  'advisor.attach.remove': 'Remove attachment',
+  'advisor.errors.file_too_long':
+    'The attached file is too long to send at once. Attach a smaller file, such as a shorter period.',
   'advisor.errors.not_deployed':
     'The advisor server is not deployed yet. Deploy the "advisor" Edge Function in Supabase.',
   'advisor.errors.not_signed_in': 'Your session has ended. Please sign in again.',
@@ -918,6 +930,18 @@ export const id: Record<TranslationKey, string> = {
   'advisor.typing': 'Advisor sedang menganalisis...',
   'advisor.sending': 'Akan dikirim ke AI: {list}, plus riwayat chat terakhir.',
   'advisor.sendingNothing': 'Tanpa data. Hanya pesan dan riwayat chat terakhir yang dikirim.',
+  'advisor.attach.title': 'Lampirkan file atau foto',
+  'advisor.attach.file': 'File (CSV atau TXT)',
+  'advisor.attach.photo': 'Foto',
+  'advisor.attach.photoName': 'Teks foto',
+  'advisor.attach.photoBuildOnly':
+    'Membaca foto hanya bisa di aplikasi yang terpasang, tidak di sini. Lampirkan file CSV atau TXT saja.',
+  'advisor.attach.empty': 'File ini tidak berisi teks.',
+  'advisor.attach.rows': '{count} baris',
+  'advisor.attach.chars': '{count} karakter',
+  'advisor.attach.remove': 'Hapus lampiran',
+  'advisor.errors.file_too_long':
+    'File lampirannya terlalu panjang untuk sekali kirim. Lampirkan file yang lebih kecil, misalnya periode yang lebih pendek.',
   'advisor.errors.not_deployed':
     'Server advisor belum di-deploy. Deploy Edge Function "advisor" di Supabase.',
   'advisor.errors.not_signed_in': 'Sesi sudah berakhir. Silakan masuk lagi.',
